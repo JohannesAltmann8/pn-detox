@@ -1,0 +1,16 @@
+{
+  "name": "PN-Detox",
+  "short_name": "PN-Detox",
+  "description": "Gesprächs-Roulette für zwei mit Agenda, Themenrad und PN-Kontingent.",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#F3EFFA",
+  "theme_color": "#1E1838",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
