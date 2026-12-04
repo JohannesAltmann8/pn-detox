@@ -1,5 +1,5 @@
 // PN-Detox offline cache. Bump VERSION after changing any file so phones pick up the update.
-const VERSION = "pn-detox-v10";
+const VERSION = "pn-detox-v11";
 const CORE = ["./", "index.html", "manifest.webmanifest", "apple-touch-icon.png", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => {

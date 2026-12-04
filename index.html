@@ -166,11 +166,23 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .ag-label { display: flex; align-items: center; gap: 6px; }
 .ag-label.prio::before { content: "★"; color: var(--accent); font-size: .9rem; }
 .ag-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.ag-row { display: grid; grid-template-columns: 22px 30px 1fr auto; gap: 8px; align-items: center; background: var(--bg); border-radius: 14px; padding: 8px 8px 8px 12px; }
+.ag-row { display: grid; grid-template-columns: 18px 20px 26px 1fr auto; gap: 6px; align-items: center; background: var(--bg); border-radius: 14px; padding: 8px 8px 8px 4px; }
+.ag-grip { width: 18px; height: 40px; display: grid; place-items: center; color: var(--muted); font-size: 1.05rem; line-height: 1; touch-action: none; cursor: grab; border-radius: 8px; user-select: none; -webkit-user-select: none; }
+.ag-grip:active { cursor: grabbing; }
+.ag-item.dragging { opacity: .35; }
+.ag-ghost { position: fixed; z-index: 50; margin: 0; pointer-events: none; list-style: none; box-shadow: var(--shadow), 0 12px 28px rgba(0,0,0,.25); transform: scale(1.02); opacity: .95; }
+.ag-drop { list-style: none; border: 2px dashed var(--line); border-radius: 14px; padding: 10px; text-align: center; color: var(--muted); font-size: .84rem; }
+.ag-list:has(.ag-item) .ag-drop { display: none; }
+.ag-group.empty:not(.backlog) { display: none; }
+#agBody.is-dragging .ag-group.empty { display: flex; }
+#agBody.is-dragging { user-select: none; -webkit-user-select: none; }
+.ag-group.backlog { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 6px; }
+.ag-group.backlog .ag-item:not(.dragging) { opacity: .78; }
+.ag-label.backlog::before { content: "🗂"; font-size: .85rem; }
 .ag-row.prio { box-shadow: inset 0 0 0 2px var(--accent); }
 .ag-row input[type=checkbox] { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
 .ag-emo { font-size: 1.35rem; text-align: center; line-height: 1; }
-.ag-text { min-width: 0; overflow-wrap: anywhere; font-weight: 600; line-height: 1.25; }
+.ag-text { min-width: 0; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; font-weight: 600; line-height: 1.25; }
 .ag-text small { display: block; font-weight: 500; color: var(--muted); font-size: .8rem; margin-top: 2px; }
 .ag-row.done .ag-text { text-decoration: line-through; color: var(--muted); }
 .ag-btns { display: flex; gap: 4px; }
@@ -237,6 +249,13 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
   #wheel { transition-duration: .01s; }
   .alarm:not([hidden]) h2 { animation: none; }
   .toast { transition: none; }
+}
+@media (max-width: 400px) {
+  .panel.agenda { padding: 14px 10px; }
+  .ag-row { gap: 5px; padding-right: 6px; }
+  .ag-btn { width: 30px; height: 30px; }
+  .ag-btns { gap: 3px; }
+  .ag-text { font-size: .95rem; }
 }
 </style>
 </head>
@@ -681,7 +700,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
     }
     if (r.cat === "pn" && pnLocked()) { finishRound(); return; }
     renderTimer();
-    if (now - lastLive > 1000) { lastLive = now; const ae = document.activeElement; if (!(ae && ae.tagName === "INPUT" && ae.type === "text" && $("agBody").contains(ae))) renderAgenda(); renderStats(); }
+    if (now - lastLive > 1000 && !drag) { lastLive = now; const ae = document.activeElement; if (!(ae && ae.tagName === "INPUT" && ae.type === "text" && $("agBody").contains(ae))) renderAgenda(); renderStats(); }
   }
   function finishRound() {
     const r = S.round; if (!r) return;
@@ -714,25 +733,110 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
     $("tagline").textContent = `Er kriegt ${S.budgetMin} Minuten. Mehr nicht.`;
   }
   const agOpen = new Set();
+  const AG_GROUPS = [["prio", "Priorität"], ["list", "Außerdem auf der Liste"], ["backlog", "Backlog · später"]];
+  const grpOf = a => a.backlog ? "backlog" : a.prio ? "prio" : "list";
+  const setGrp = (a, g) => { a.backlog = g === "backlog"; a.prio = g === "prio"; };
+  const GRP_NAME = { prio: "Priorität", list: "Außerdem auf der Liste", backlog: "Backlog" };
+  // Verschieben per Drag & Drop (Finger oder Maus am ⠿-Griff).
+  let drag = null;
+  function startDrag(e, el, id) {
+    if (drag || (e.pointerType === "mouse" && e.button !== 0)) return;
+    e.preventDefault();
+    const r = el.getBoundingClientRect();
+    const ghost = el.cloneNode(true); ghost.classList.add("ag-ghost");
+    Object.assign(ghost.style, { width: r.width + "px", left: r.left + "px", top: r.top + "px" });
+    document.body.appendChild(ghost);
+    el.classList.add("dragging"); $("agBody").classList.add("is-dragging");
+    const a = S.agenda.find(x => x.id === id);
+    drag = { el, id, ghost, dy: e.clientY - r.top, y: e.clientY, pid: e.pointerId, from: a ? grpOf(a) : null, src: e.currentTarget, stale: false };
+    window.addEventListener("pointermove", moveDrag, { passive: false });
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+    drag.raf = requestAnimationFrame(dragLoop);
+  }
+  function moveDrag(e) {
+    if (!drag || e.pointerId !== drag.pid) return;
+    e.preventDefault();
+    drag.y = e.clientY; drag.ghost.style.top = (e.clientY - drag.dy) + "px";
+    placeDrag();
+  }
+  function dragLoop() {
+    if (!drag) return;
+    const edge = 70, y = drag.y;
+    if (y < edge) { window.scrollBy(0, -Math.ceil((edge - y) / 6)); placeDrag(); }
+    else if (y > innerHeight - edge) { window.scrollBy(0, Math.ceil((y - innerHeight + edge) / 6)); placeDrag(); }
+    drag.raf = requestAnimationFrame(dragLoop);
+  }
+  function placeDrag() {
+    const y = drag.y;
+    let best = null, bd = Infinity;
+    $("agBody").querySelectorAll(".ag-list").forEach(l => {
+      const r = l.getBoundingClientRect(); const d = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+      if (d < bd) { bd = d; best = l; }
+    });
+    if (!best) return;
+    const kids = [...best.querySelectorAll(":scope > .ag-item")].filter(k => k !== drag.el);
+    const before = kids.find(k => { const r = k.getBoundingClientRect(); return y < r.top + r.height / 2; });
+    if (before) { if (drag.el.nextElementSibling !== before) best.insertBefore(drag.el, before); }
+    else if (best.lastElementChild !== drag.el) best.appendChild(drag.el);
+    best.closest(".ag-group").classList.remove("empty");
+    drag.el.classList.toggle("prio", best.dataset.grp === "prio");
+  }
+  function endDrag(e) {
+    if (!drag || (e && e.pointerId !== drag.pid)) return;
+    const d = drag; drag = null;
+    cancelAnimationFrame(d.raf); d.ghost.remove();
+    window.removeEventListener("pointermove", moveDrag); window.removeEventListener("pointerup", endDrag); window.removeEventListener("pointercancel", endDrag);
+    $("agBody").classList.remove("is-dragging");
+    const byId = new Map(S.agenda.map(a => [a.id, a])), order = [];
+    $("agBody").querySelectorAll(".ag-list").forEach(l => l.querySelectorAll(":scope > .ag-item").forEach(li => {
+      const a = byId.get(li.dataset.id); if (!a) return; setGrp(a, l.dataset.grp); order.push(a); byId.delete(a.id);
+    }));
+    S.agenda = order.concat([...byId.values()]);
+    save(); renderAgenda();
+    const a = S.agenda.find(x => x.id === d.id);
+    if (a && grpOf(a) !== d.from) toast(grpOf(a) === "backlog" ? `${a.text} wartet im Backlog auf später.` : `${a.text} steht jetzt unter ${GRP_NAME[grpOf(a)]}.`);
+    const g = document.querySelector(`.ag-item[data-id="${d.id}"] .ag-grip`); if (g && e && e.pointerType !== "touch") g.focus({ preventScroll: true });
+  }
+  // Ohne Ziehen: Griff fokussieren und Pfeil hoch/runter.
+  function stepItem(id, dir) {
+    const flat = AG_GROUPS.flatMap(([g]) => S.agenda.filter(a => grpOf(a) === g));
+    const i = flat.findIndex(a => a.id === id); const a = flat[i], n = flat[i + dir];
+    if (!a) return;
+    if (!n) { const gi = AG_GROUPS.findIndex(([g]) => g === grpOf(a)) + dir; if (AG_GROUPS[gi]) setGrp(a, AG_GROUPS[gi][0]); else return; }
+    else if (grpOf(n) !== grpOf(a)) setGrp(a, grpOf(n));
+    else { const ai = S.agenda.indexOf(a), ni = S.agenda.indexOf(n); S.agenda[ai] = n; S.agenda[ni] = a; }
+    save(); renderAgenda();
+    const g = document.querySelector(`.ag-item[data-id="${id}"] .ag-grip`); if (g) g.focus();
+  }
   function renderAgenda() {
     const body = $("agBody"); body.innerHTML = "";
     const A = S.agenda;
-    $("agCount").textContent = `${A.filter(a => a.done).length}/${A.length} erledigt`;
+    if (drag) { drag.stale = true; return; }
+    const live = A.filter(a => !a.backlog), nBack = A.length - live.length;
+    $("agCount").textContent = `${live.filter(a => a.done).length}/${live.length} erledigt` + (nBack ? ` · ${nBack} im Backlog` : "");
     if (!A.length) {
       const p = document.createElement("p"); p.className = "ag-empty";
       p.textContent = "Noch nichts geplant. Sammelt vorher, worüber ihr reden wollt, und tragt es unten ein.";
       body.appendChild(p);
     }
-    [[true, "Priorität"], [false, "Außerdem auf der Liste"]].forEach(([prio, title]) => {
-      const items = A.filter(a => !!a.prio === prio);
-      if (!items.length) return;
-      const g = document.createElement("div"); g.className = "ag-group";
-      const lab = document.createElement("span"); lab.className = "label ag-label" + (prio ? " prio" : ""); lab.textContent = title;
-      const ul = document.createElement("ul"); ul.className = "ag-list";
+    AG_GROUPS.forEach(([grp, title]) => {
+      const items = A.filter(a => grpOf(a) === grp);
+      if (!A.length && grp !== "backlog") return;
+      const g = document.createElement("div"); g.className = "ag-group " + grp + (items.length ? "" : " empty");
+      const lab = document.createElement("span"); lab.className = "label ag-label " + grp; lab.textContent = title;
+      const ul = document.createElement("ul"); ul.className = "ag-list"; ul.dataset.grp = grp;
+      const drop = document.createElement("li"); drop.className = "ag-drop";
+      drop.textContent = grp === "backlog" ? "Leer. Zieh Punkte mit ⠿ hierher, die ihr später besprecht." : "Hierher ziehen";
+      ul.appendChild(drop);
       items.forEach(a => {
         const t = a.topic ? T(a.topic) : null;
         if (!Array.isArray(a.subs)) a.subs = [];
-        const item = document.createElement("li"); item.className = "ag-item" + (a.prio ? " prio" : "");
+        const item = document.createElement("li"); item.className = "ag-item" + (grp === "prio" ? " prio" : ""); item.dataset.id = a.id;
+        const grip = document.createElement("button"); grip.type = "button"; grip.className = "ag-grip"; grip.textContent = "⠿";
+        grip.setAttribute("aria-label", `${a.text} verschieben (ziehen oder Pfeiltasten)`);
+        grip.addEventListener("pointerdown", e => startDrag(e, item, a.id));
+        grip.addEventListener("keydown", e => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); stepItem(a.id, e.key === "ArrowUp" ? -1 : 1); } });
         const li = document.createElement("div"); li.className = "ag-row" + (a.done ? " done" : "");
         const open = agOpen.has(a.id);
         const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = !!a.done; cb.setAttribute("aria-label", `${a.text} erledigt`);
@@ -755,7 +859,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
         }
         const st = document.createElement("button"); st.type = "button"; st.className = "ag-btn star"; st.textContent = "★";
         st.setAttribute("aria-pressed", String(!!a.prio)); st.setAttribute("aria-label", `${a.text} als Priorität`);
-        st.addEventListener("click", () => { a.prio = !a.prio; save(); renderAgenda(); });
+        st.addEventListener("click", () => { if (a.backlog) { a.backlog = false; a.prio = true; } else a.prio = !a.prio; save(); renderAgenda(); });
         const del = document.createElement("button"); del.type = "button"; del.className = "ag-btn"; del.textContent = "✕"; del.setAttribute("aria-label", `${a.text} löschen`);
         let armT;
         del.addEventListener("click", () => {
@@ -763,7 +867,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
           clearTimeout(armT); S.agenda = S.agenda.filter(x => x !== a); save(); renderAgenda();
         });
         btns.append(st, del);
-        li.append(cb, emo, tx, btns); item.appendChild(li);
+        li.append(grip, cb, emo, tx, btns); item.appendChild(li);
         if (open) {
           const box = document.createElement("div"); box.className = "ag-sub";
           if (a.subs.length) {
@@ -806,6 +910,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
   function renderAgendaSelect() {
     const sel = $("agTopic"); const prev = sel.value; sel.innerHTML = "";
     sel.add(new Option("Ohne passendes Thema", ""));
+    if (S.topics.length < MAX_TOPICS) sel.add(new Option("✨ Als neues Thema anlegen", "__new"));
     S.topics.filter(t => t.id !== "pn").forEach(t => sel.add(new Option(`${t.emoji} ${t.name}`, t.id)));
     sel.add(new Option("🚫 PN (wirklich?)", "pn"));
     if (prev && (prev === "" || T(prev))) sel.value = prev;
@@ -1033,7 +1138,24 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
   $("agAddBtn").addEventListener("click", () => {
     const text = $("agText").value.trim();
     if (!text) { toast("Erst den Punkt eintippen."); $("agText").focus(); return; }
-    const topic = $("agTopic").value;
+    let topic = $("agTopic").value;
+    if (topic === "__new") {
+      if (S.topics.length >= MAX_TOPICS) { toast(`Maximal ${MAX_TOPICS} Themen, sonst wird das Rad zu eng.`); return; }
+      const ex = S.topics.find(t => t.name.toLowerCase() === text.toLowerCase());
+      if (ex) topic = ex.id;
+      else {
+        const usedCols = others().map(t => t.color);
+        let color = 0; while (usedCols.includes(color) && color < PAL_LIGHT.length - 1) color++;
+        const m = text.match(/^(\p{Extended_Pictographic}[\u{FE0F}\u{200D}\p{Extended_Pictographic}]*)\s*/u);
+        const name = (m ? text.slice(m[0].length) : text).trim().slice(0, 18) || text.slice(0, 18);
+        topic = "t" + Date.now().toString(36);
+        S.topics.push({ id: topic, name, long: "Eigenes Thema", emoji: m ? m[1] : "💬", color, on: true });
+        S.agenda.push({ id: "a" + Date.now().toString(36), text: m ? text.slice(m[0].length).trim() || text : text, topic, prio: false, done: false });
+        $("agText").value = ""; $("agTopic").value = ""; save(); render();
+        toast(`✨ ${name} ist jetzt ein Thema: im Rad, in der Bilanz und auf der Agenda.`);
+        return;
+      }
+    }
     const host = topic ? S.agenda.find(a => a.topic === topic) : null;
     if (host) {
       if (!Array.isArray(host.subs)) host.subs = [];
@@ -1044,7 +1166,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
     }
     S.agenda.push({ id: "a" + Date.now().toString(36), text, topic: topic || null, prio: false, done: false });
     $("agText").value = ""; save(); renderAgenda();
-    toast(topic === "pn" ? "Notiert. Aber nur mit Countdown." : "Auf der Agenda. Mit ★ wird's Priorität.");
+    toast(topic === "pn" ? "Notiert. Aber nur mit Countdown." : "Auf der Agenda. Mit ⠿ verschieben, mit ★ wird's Priorität.");
   });
   $("agText").addEventListener("keydown", e => { if (e.key === "Enter") $("agAddBtn").click(); });
   $("agUncheck").addEventListener("click", () => { S.agenda.forEach(a => { a.done = false; (a.subs || []).forEach(x => x.done = false); }); save(); renderAgenda(); });
