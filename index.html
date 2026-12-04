@@ -212,6 +212,13 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .ag-add .row2 { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .ag-add select { font: inherit; font-size: 16px; padding: 7px 9px; border-radius: 10px; border: 2px solid var(--line); background: var(--card); color: var(--ink); width: 100%; min-width: 0; }
 .ag-add .ctl { flex: none; padding-inline: 14px; }
+.ag-new { display: flex; flex-direction: column; gap: 6px; }
+.ag-new-lab { font-size: .84rem; color: var(--muted); font-weight: 600; }
+.ag-new-row { display: grid; grid-template-columns: 52px 1fr; gap: 8px; align-items: start; }
+.ag-new-row .tin.emoji { height: 44px; font-size: 1.4rem; }
+.emo-picks { display: flex; flex-wrap: wrap; gap: 4px; }
+.emo-picks button { width: 38px; height: 38px; border-radius: 10px; border: 2px solid var(--line); font-size: 1.2rem; line-height: 1; display: grid; place-items: center; }
+.emo-picks button[aria-pressed="true"] { border-color: var(--accent); background: var(--bg); }
 .ag-foot { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .must-edit { border: 2px solid var(--line); border-radius: 99px; padding: 3px 12px; font-weight: 700; font-size: .82rem; }
 .must-pick { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 99px; font-size: .88rem; font-weight: 700; border: 2px solid var(--line); background: var(--card); }
@@ -279,6 +286,13 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
       <div class="row2">
         <select id="agTopic" aria-label="Passendes Thema"></select>
         <button class="ctl" id="agAddBtn" type="button">Hinzufügen</button>
+      </div>
+      <div class="ag-new" id="agNewBox" hidden>
+        <span class="ag-new-lab">Smiley fürs neue Thema</span>
+        <div class="ag-new-row">
+          <input class="tin emoji" id="agEmoji" type="text" maxlength="8" placeholder="💬" aria-label="Smiley für das neue Thema">
+          <div class="emo-picks" id="agEmoPicks" role="group" aria-label="Smiley-Vorschläge"></div>
+        </div>
       </div>
     </div>
     <div class="ag-foot">
@@ -910,7 +924,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
   function renderAgendaSelect() {
     const sel = $("agTopic"); const prev = sel.value; sel.innerHTML = "";
     sel.add(new Option("Ohne passendes Thema", ""));
-    if (S.topics.length < MAX_TOPICS) sel.add(new Option("✨ Als neues Thema anlegen", "__new"));
+    if (S.topics.length < MAX_TOPICS) sel.add(new Option("Als neues Thema anlegen", "__new"));
     S.topics.filter(t => t.id !== "pn").forEach(t => sel.add(new Option(`${t.emoji} ${t.name}`, t.id)));
     sel.add(new Option("🚫 PN (wirklich?)", "pn"));
     if (prev && (prev === "" || T(prev))) sel.value = prev;
@@ -1149,10 +1163,11 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
         const m = text.match(/^(\p{Extended_Pictographic}[\u{FE0F}\u{200D}\p{Extended_Pictographic}]*)\s*/u);
         const name = (m ? text.slice(m[0].length) : text).trim().slice(0, 18) || text.slice(0, 18);
         topic = "t" + Date.now().toString(36);
-        S.topics.push({ id: topic, name, long: "Eigenes Thema", emoji: m ? m[1] : "💬", color, on: true });
+        const emoji = $("agEmoji").value.trim() || (m ? m[1] : "💬");
+        S.topics.push({ id: topic, name, long: "Eigenes Thema", emoji, color, on: true });
         S.agenda.push({ id: "a" + Date.now().toString(36), text: m ? text.slice(m[0].length).trim() || text : text, topic, prio: false, done: false });
-        $("agText").value = ""; $("agTopic").value = ""; save(); render();
-        toast(`✨ ${name} ist jetzt ein Thema: im Rad, in der Bilanz und auf der Agenda.`);
+        $("agText").value = ""; $("agTopic").value = ""; $("agEmoji").value = ""; syncNewBox(); save(); render();
+        toast(`${emoji} ${name} ist jetzt ein Thema: im Rad, in der Bilanz und auf der Agenda.`);
         return;
       }
     }
@@ -1169,6 +1184,20 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
     toast(topic === "pn" ? "Notiert. Aber nur mit Countdown." : "Auf der Agenda. Mit ⠿ verschieben, mit ★ wird's Priorität.");
   });
   $("agText").addEventListener("keydown", e => { if (e.key === "Enter") $("agAddBtn").click(); });
+  // Neues Thema: eigener Smiley (tippen oder Vorschlag wählen).
+  const EMO_PICKS = ["🎨", "📚", "🏖️", "💼", "🎉", "🍕", "✈️", "💸", "🐶", "🎬", "⚽", "🌱"];
+  function syncNewBox() {
+    const on = $("agTopic").value === "__new"; $("agNewBox").hidden = !on;
+    const cur = $("agEmoji").value.trim();
+    $("agEmoPicks").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.textContent === cur)));
+  }
+  EMO_PICKS.forEach(em => {
+    const b = document.createElement("button"); b.type = "button"; b.textContent = em; b.setAttribute("aria-label", `Smiley ${em}`); b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", () => { $("agEmoji").value = em; syncNewBox(); });
+    $("agEmoPicks").appendChild(b);
+  });
+  $("agTopic").addEventListener("change", () => { syncNewBox(); if ($("agTopic").value === "__new" && !$("agText").value.trim()) $("agText").focus(); });
+  $("agEmoji").addEventListener("input", syncNewBox);
   $("agUncheck").addEventListener("click", () => { S.agenda.forEach(a => { a.done = false; (a.subs || []).forEach(x => x.done = false); }); save(); renderAgenda(); });
   let clearArm;
   $("agClear").addEventListener("click", e => {
